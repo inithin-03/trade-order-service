@@ -1,40 +1,90 @@
-// Folder location of this file (must be under com.fintech.orders so Spring scans it)
+// Declares the package (folder) where this REST controller lives.
 package com.fintech.orders.controller;
 
-// Imports our TradeOrder record so this class can use it
+// Imports our TradeOrder data model used for incoming JSON requests and outgoing JSON responses.
 import com.fintech.orders.model.TradeOrder;
-// Imports Spring Web annotations (@RestController, @GetMapping, @PostMapping, etc.)
-import org.springframework.web.bind.annotation.*;
 
-// Standard Java utilities for prices and lists
-import java.math.BigDecimal;
-import java.util.ArrayList;
+// Imports the OrderService class so Spring can inject it into this controller via Dependency Injection.
+import com.fintech.orders.service.OrderService;
+
+// Imports Spring's HttpStatus enum, which gives readable names like HttpStatus.CREATED (201) instead of raw numbers.
+import org.springframework.http.HttpStatus;
+
+// Imports ResponseEntity, which lets us customize the full HTTP response (status code + headers + body).
+import org.springframework.http.ResponseEntity;
+
+// Imports @GetMapping to route HTTP GET requests (reading data) to a Java method.
+import org.springframework.web.bind.annotation.GetMapping;
+
+// Imports @PostMapping to route HTTP POST requests (creating new data) to a Java method.
+import org.springframework.web.bind.annotation.PostMapping;
+
+// Imports @RequestBody, which tells Jackson to convert incoming JSON text into a Java TradeOrder object.
+import org.springframework.web.bind.annotation.RequestBody;
+
+// Imports @RequestMapping to define the shared base URL prefix for all endpoints inside this class.
+import org.springframework.web.bind.annotation.RequestMapping;
+
+// Imports @RestController (combines @Controller + @ResponseBody) so return values auto-convert to JSON.
+import org.springframework.web.bind.annotation.RestController;
+
+// Imports the List interface for returning a JSON array of TradeOrder records.
 import java.util.List;
 
-// Tells Spring: "Create a Bean of this class, accept HTTP requests, and return JSON (not HTML)"
-@RestController
-// Base URL for every method inside this class: http://localhost:8080/api/v1/orders
-@RequestMapping("/api/v1/orders")
+/**
+ * HTTP entry point for the Trade Order API.
+ * Stays thin by delegating all business rules and storage to OrderService.
+ */
+@RestController // Marks this class as a web API controller managed by Spring and serializes responses to JSON.
+@RequestMapping("/api/v1/orders") // Maps every endpoint in this class under the base path /api/v1/orders.
 public class OrderController {
-    // Temporary in-memory "database" holding 2 sample orders
-    // Wrapped in new ArrayList<>(...) because List.of(...) alone is read-only and blocks .add()
-    private final List<TradeOrder> orders = new ArrayList<>(List.of(
-            new TradeOrder("ORD-1001", "AAPL", "BUY", 100, new BigDecimal("228.50"), "FILLED"),
-            new TradeOrder("ORD-1002", "MSFT", "SELL", 50, new BigDecimal("415.00"), "NEW")
-    ));
 
-    // Catches HTTP GET requests to /api/v1/orders (Client wants to READ orders)
-    @GetMapping
-    public List<TradeOrder> getAllOrders() {
-        // Returns a normal Java List -> Jackson automatically converts it into a JSON array
-        return orders;
+    // Holds the reference to our injected OrderService Bean.
+    // 'final' enforces immutability: once Spring injects it in the constructor, it can never be changed or null.
+    private final OrderService orderService;
+
+    /**
+     * Constructor Dependency Injection.
+     * Spring automatically locates the @Service OrderService Bean at startup and passes it here.
+     * We never write 'new OrderService()' anywhere in this class.
+     *
+     * @param orderService the Spring-managed OrderService Bean
+     */
+    public OrderController(OrderService orderService) {
+        // Assigns the Spring-injected OrderService Bean to our final field for all endpoint methods to use.
+        this.orderService = orderService;
     }
 
-    // Catches HTTP POST requests to /api/v1/orders (Client wants to CREATE a new order)
-    @PostMapping
-    // @RequestBody tells Jackson: "Read incoming JSON from the request and turn it into a TradeOrder"
-    public TradeOrder createOrder(@RequestBody TradeOrder order) {
-        orders.add(order); // Save the new order into our in-memory list
-        return order;      // Send the saved order back as JSON confirmation
+    /**
+     * Handles HTTP GET /api/v1/orders.
+     * Returns HTTP 200 OK by default along with all stored orders serialized as a JSON array.
+     *
+     * @return list of all TradeOrder records
+     */
+    @GetMapping // Routes incoming HTTP GET requests on /api/v1/orders to this method.
+    public List<TradeOrder> getAllOrders() {
+        // Delegates the work to the injected OrderService instead of touching storage directly.
+        return orderService.getAllOrders();
+    }
+
+    /**
+     * Handles HTTP POST /api/v1/orders.
+     * Validates and creates a new trade order, returning an explicit HTTP status code.
+     *
+     * @param order incoming JSON payload automatically converted into a TradeOrder by @RequestBody
+     * @return ResponseEntity with HTTP 201 + saved TradeOrder on success, or HTTP 400 + error text on failure
+     */
+    @PostMapping // Routes incoming HTTP POST requests on /api/v1/orders to this method.
+    public ResponseEntity<?> createOrder(@RequestBody TradeOrder order) {
+        try {
+            // Calls the injected OrderService to run FinTech validations and save the trade.
+            TradeOrder savedOrder = orderService.createOrder(order);
+
+            // Builds a full HTTP response with status 201 Created and the saved TradeOrder as the JSON body.
+            return ResponseEntity.status(HttpStatus.CREATED).body(savedOrder);
+        } catch (IllegalArgumentException ex) {
+            // Catches validation errors thrown by OrderService and returns HTTP 400 Bad Request + the exact reason.
+            return ResponseEntity.badRequest().body(ex.getMessage());
+        }
     }
 }
